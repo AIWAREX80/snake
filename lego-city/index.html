@@ -1,0 +1,430 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>LEGO City - Avengers × DC</title>
+  <style>
+    html, body { height: 100%; }
+    body {
+      margin: 0;
+      overflow: hidden;
+      background: #87ceeb; /* day sky */
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    }
+    #hud {
+      position: fixed; top: 12px; left: 12px; padding: 10px 12px;
+      background: rgba(0,0,0,0.55); color: #fff; border-radius: 8px;
+      line-height: 1.5; font-size: 14px; max-width: 420px; user-select: none;
+      backdrop-filter: blur(4px);
+      box-shadow: 0 6px 20px rgba(0,0,0,.25);
+    }
+    #hud .title { font-weight: 700; margin-bottom: 6px; font-size: 16px; }
+    #hud kbd { background: rgba(255,255,255,.15); padding: 2px 6px; border-radius: 4px; border: 1px solid rgba(255,255,255,.2); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    #credits {
+      position: fixed; bottom: 10px; right: 12px; color: rgba(255,255,255,.85);
+      background: rgba(0,0,0,.35); padding: 6px 8px; border-radius: 6px; font-size: 12px;
+      box-shadow: 0 6px 20px rgba(0,0,0,.25);
+    }
+  </style>
+</head>
+<body>
+  <div id="hud">
+    <div class="title">LEGO City: Avengers × DC</div>
+    <div><strong>Camera</strong>: drag to orbit, wheel to zoom, right-drag to pan</div>
+    <div><strong>Controls</strong>:
+      <kbd>N</kbd> day/night,
+      <kbd>H</kbd> heroes,
+      <kbd>R</kbd> reshuffle,
+      <kbd>C</kbd> autorotate
+    </div>
+    <div id="state"></div>
+  </div>
+  <div id="credits">Built with Three.js</div>
+
+  <script type="module">
+    import * as THREE from 'https://unpkg.com/three@0.164.0/build/three.module.js';
+    import { OrbitControls } from 'https://unpkg.com/three@0.164.0/examples/jsm/controls/OrbitControls.js';
+
+    // Renderer
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    document.body.appendChild(renderer.domElement);
+
+    // Scene & Camera
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x87ceeb); // sky blue day
+    scene.fog = new THREE.Fog(0x87ceeb, 250, 950);
+
+    const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 2000);
+    camera.position.set(140, 140, 140);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.07;
+    controls.target.set(0, 10, 0);
+    controls.update();
+
+    // Lights
+    const hemiLight = new THREE.HemisphereLight(0xffffff, 0x88bb88, 0.6);
+    scene.add(hemiLight);
+
+    const sunLight = new THREE.DirectionalLight(0xffffff, 1.0);
+    sunLight.position.set(120, 180, 80);
+    sunLight.castShadow = true;
+    sunLight.shadow.mapSize.set(2048, 2048);
+    sunLight.shadow.camera.near = 10;
+    sunLight.shadow.camera.far = 600;
+    sunLight.shadow.camera.left = -260;
+    sunLight.shadow.camera.right = 260;
+    sunLight.shadow.camera.top = 260;
+    sunLight.shadow.camera.bottom = -260;
+    scene.add(sunLight);
+
+    const ambient = new THREE.AmbientLight(0xffffff, 0.2);
+    scene.add(ambient);
+
+    // City params
+    const TILE_SIZE = 32;
+    const GRID_SIZE = 6; // number of road grid steps from center to edges (even)
+    const ROAD_EVERY = 2; // road interval in tile units
+    const ROAD_WIDTH = 10; // width of each road strip
+
+    const cityGroup = new THREE.Group();
+    scene.add(cityGroup);
+
+    // Ground baseplate
+    const worldHalf = GRID_SIZE * TILE_SIZE;
+    const groundGeo = new THREE.PlaneGeometry(worldHalf * 2 + TILE_SIZE, worldHalf * 2 + TILE_SIZE);
+    const groundMat = new THREE.MeshLambertMaterial({ color: 0x8fd36a });
+    const ground = new THREE.Mesh(groundGeo, groundMat);
+    ground.rotation.x = -Math.PI / 2;
+    ground.receiveShadow = true;
+    cityGroup.add(ground);
+
+    // Roads
+    const roadMat = new THREE.MeshLambertMaterial({ color: 0x2d2d2d });
+    const laneMat = new THREE.MeshLambertMaterial({ color: 0xf2f2f2 });
+
+    function addRoadStrip(axis, coord, length) {
+      const geo = axis === 'x'
+        ? new THREE.PlaneGeometry(length, ROAD_WIDTH)
+        : new THREE.PlaneGeometry(ROAD_WIDTH, length);
+      const mesh = new THREE.Mesh(geo, roadMat);
+      mesh.rotation.x = -Math.PI / 2;
+
+      if (axis === 'x') {
+        mesh.position.set(0, 0.02, coord);
+      } else {
+        mesh.position.set(coord, 0.02, 0);
+      }
+      mesh.receiveShadow = true;
+      cityGroup.add(mesh);
+
+      // Center dashed line
+      const dashLength = 6;
+      const dashGap = 6;
+      const total = Math.floor((length - dashGap) / (dashLength + dashGap));
+      for (let i = 0; i < total; i += 1) {
+        const dashGeo = axis === 'x'
+          ? new THREE.BoxGeometry(dashLength, 0.1, 1.2)
+          : new THREE.BoxGeometry(1.2, 0.1, dashLength);
+        const dash = new THREE.Mesh(dashGeo, laneMat);
+        dash.castShadow = false;
+        dash.receiveShadow = false;
+        const offset = -length / 2 + dashGap + i * (dashLength + dashGap) + dashLength / 2;
+        if (axis === 'x') {
+          dash.position.set(offset, 0.05, coord);
+        } else {
+          dash.position.set(coord, 0.05, offset);
+        }
+        cityGroup.add(dash);
+      }
+    }
+
+    const fullLength = worldHalf * 2 + TILE_SIZE;
+    for (let i = -GRID_SIZE; i <= GRID_SIZE; i += ROAD_EVERY) {
+      addRoadStrip('x', i * TILE_SIZE, fullLength);
+      addRoadStrip('z', i * TILE_SIZE, fullLength);
+    }
+
+    // Buildings
+    const buildingGroup = new THREE.Group();
+    cityGroup.add(buildingGroup);
+
+    const palette = [
+      0xe74c3c, // red
+      0x3498db, // blue
+      0xf1c40f, // yellow
+      0x2ecc71, // green
+      0x9b59b6, // purple
+      0xf39c12, // orange
+      0xecf0f1, // light
+      0x95a5a6  // gray
+    ];
+
+    const studGeo = new THREE.CylinderGeometry(1.2, 1.2, 0.8, 24);
+    const studMat = new THREE.MeshPhongMaterial({ color: 0xd9d9d9, shininess: 60 });
+
+    const spacing = TILE_SIZE * ROAD_EVERY;
+    function isOnRoad(x, z) {
+      const nearestX = Math.round(x / spacing) * spacing;
+      const nearestZ = Math.round(z / spacing) * spacing;
+      const onX = Math.abs(x - nearestX) <= ROAD_WIDTH / 2;
+      const onZ = Math.abs(z - nearestZ) <= ROAD_WIDTH / 2;
+      return onX || onZ;
+    }
+
+    function addBuildingBlock(cx, cz) {
+      const count = 1 + Math.floor(Math.random() * 3);
+      for (let i = 0; i < count; i++) {
+        const width = 10 + Math.random() * 10;
+        const depth = 10 + Math.random() * 10;
+        const height = 22 + Math.random() * 80;
+
+        const bx = cx + (Math.random() - 0.5) * (TILE_SIZE - 10);
+        const bz = cz + (Math.random() - 0.5) * (TILE_SIZE - 10);
+
+        if (isOnRoad(bx, bz)) continue;
+
+        const geo = new THREE.BoxGeometry(width, height, depth);
+        const mat = new THREE.MeshLambertMaterial({ color: palette[Math.floor(Math.random() * palette.length)] });
+        const tower = new THREE.Mesh(geo, mat);
+        tower.castShadow = true;
+        tower.receiveShadow = true;
+        tower.position.set(bx, height / 2, bz);
+        buildingGroup.add(tower);
+
+        // Studs on roof (2x2)
+        const studs = new THREE.Group();
+        const offX = width * 0.25;
+        const offZ = depth * 0.25;
+        for (const [sx, sz] of [[-offX, -offZ], [offX, -offZ], [-offX, offZ], [offX, offZ]]) {
+          const s = new THREE.Mesh(studGeo, studMat);
+          s.position.set(sx, 0.6, sz);
+          studs.add(s);
+        }
+        studs.position.set(bx, height / 2, bz);
+        buildingGroup.add(studs);
+      }
+    }
+
+    // Create buildings in each block cell
+    for (let gx = -GRID_SIZE + ROAD_EVERY; gx <= GRID_SIZE - ROAD_EVERY; gx += ROAD_EVERY) {
+      for (let gz = -GRID_SIZE + ROAD_EVERY; gz <= GRID_SIZE - ROAD_EVERY; gz += ROAD_EVERY) {
+        const cx = gx * TILE_SIZE;
+        const cz = gz * TILE_SIZE;
+        addBuildingBlock(cx, cz);
+      }
+    }
+
+    // Minifigures (blocky)
+    function createMinifig(options) {
+      const {
+        baseColor = 0x333333,
+        accentColor = 0xffffff,
+        skinColor = 0xffe0b2,
+        scale = 1.0,
+        name = 'Hero'
+      } = options;
+
+      const fig = new THREE.Group();
+
+      const matBase = new THREE.MeshStandardMaterial({ color: baseColor, roughness: 0.6 });
+      const matAccent = new THREE.MeshStandardMaterial({ color: accentColor, roughness: 0.6 });
+      const matSkin = new THREE.MeshStandardMaterial({ color: skinColor, roughness: 0.7 });
+
+      // Legs
+      const legGeo = new THREE.BoxGeometry(0.9, 1.6, 1.0);
+      const leftLeg = new THREE.Mesh(legGeo, matBase);
+      const rightLeg = new THREE.Mesh(legGeo, matBase);
+      leftLeg.castShadow = rightLeg.castShadow = true;
+      leftLeg.position.set(-0.5, 0.8, 0);
+      rightLeg.position.set(0.5, 0.8, 0);
+      fig.add(leftLeg, rightLeg);
+
+      // Torso
+      const torsoGeo = new THREE.BoxGeometry(2.2, 2.2, 1.3);
+      const torso = new THREE.Mesh(torsoGeo, matBase);
+      torso.castShadow = true;
+      torso.position.set(0, 2.9, 0);
+      fig.add(torso);
+
+      // Arms
+      const armGeo = new THREE.BoxGeometry(0.6, 1.8, 1.0);
+      const leftArm = new THREE.Mesh(armGeo, matAccent);
+      const rightArm = new THREE.Mesh(armGeo, matAccent);
+      leftArm.castShadow = rightArm.castShadow = true;
+      leftArm.position.set(-1.6, 3.0, 0);
+      rightArm.position.set(1.6, 3.0, 0);
+      fig.add(leftArm, rightArm);
+
+      // Head
+      const headGeo = new THREE.BoxGeometry(1.4, 1.4, 1.4);
+      const head = new THREE.Mesh(headGeo, matSkin);
+      head.castShadow = true;
+      head.position.set(0, 4.4, 0);
+      fig.add(head);
+
+      // Helmet/mask accent
+      const visor = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.6, 1.0), matAccent);
+      visor.position.set(0, 4.4, 0.7);
+      fig.add(visor);
+
+      // Label
+      const label = makeNameLabel(name);
+      label.position.set(0, 6.6, 0);
+      fig.add(label);
+
+      fig.scale.setScalar(scale);
+      return fig;
+    }
+
+    function makeNameLabel(text) {
+      const canvas = document.createElement('canvas');
+      const w = 256, h = 64;
+      canvas.width = w; canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = 'rgba(0,0,0,0.7)';
+      ctx.fillRect(0, 0, w, h);
+      ctx.font = '28px system-ui, -apple-system, Segoe UI, Roboto, sans-serif';
+      ctx.fillStyle = 'white';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text, w / 2, h / 2);
+
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.anisotropy = 4;
+      tex.encoding = THREE.sRGBEncoding;
+
+      const spriteMat = new THREE.SpriteMaterial({ map: tex, transparent: true });
+      const sprite = new THREE.Sprite(spriteMat);
+      sprite.scale.set(14, 3.5, 1);
+      return sprite;
+    }
+
+    const heroesGroup = new THREE.Group();
+    heroesGroup.name = 'Heroes';
+    scene.add(heroesGroup);
+
+    const avengers = [
+      { name: 'Iron Man', baseColor: 0xb71c1c, accentColor: 0xd4af37, skinColor: 0xffd7a3, scale: 1.0 },
+      { name: 'Captain America', baseColor: 0x1f4aa2, accentColor: 0xd9e3ff, skinColor: 0xffd7a3, scale: 1.0 },
+      { name: 'Thor', baseColor: 0x9e9e9e, accentColor: 0x1f4aa2, skinColor: 0xffd7a3, scale: 1.0 },
+      { name: 'Hulk', baseColor: 0x2e7d32, accentColor: 0x7b1fa2, skinColor: 0xc8e6c9, scale: 1.35 },
+      { name: 'Black Widow', baseColor: 0x212121, accentColor: 0xff5252, skinColor: 0xffd7a3, scale: 1.0 },
+    ];
+    const dc = [
+      { name: 'Batman', baseColor: 0x111111, accentColor: 0xffd400, skinColor: 0xffd7a3, scale: 1.0 },
+      { name: 'Superman', baseColor: 0x1f4aa2, accentColor: 0xe53935, skinColor: 0xffd7a3, scale: 1.0 },
+      { name: 'Wonder Woman', baseColor: 0xc2185b, accentColor: 0x1976d2, skinColor: 0xffd7a3, scale: 1.0 },
+      { name: 'Flash', baseColor: 0xb71c1c, accentColor: 0xffd400, skinColor: 0xffd7a3, scale: 1.0 },
+      { name: 'Aquaman', baseColor: 0xff9800, accentColor: 0x2e7d32, skinColor: 0xffd7a3, scale: 1.0 },
+    ];
+    const allHeroes = [...avengers, ...dc];
+
+    const heroInstances = [];
+
+    function placeHeroesRandom() {
+      for (let i = 0; i < heroInstances.length; i++) {
+        const hero = heroInstances[i];
+        let x = 0, z = 0, attempts = 0;
+        do {
+          x = (Math.random() * 2 - 1) * (worldHalf - TILE_SIZE);
+          z = (Math.random() * 2 - 1) * (worldHalf - TILE_SIZE);
+          attempts++;
+        } while (isOnRoad(x, z) && attempts < 50);
+        const baseY = hero.scale.y * 4; // approximate mid-height
+        hero.position.set(x, baseY, z);
+      }
+    }
+
+    function buildHeroes() {
+      heroesGroup.clear();
+      heroInstances.length = 0;
+      allHeroes.forEach((def) => {
+        const figure = createMinifig(def);
+        figure.castShadow = true;
+        figure.traverse((obj) => {
+          if (obj.isMesh) {
+            obj.castShadow = true;
+            obj.receiveShadow = true;
+          }
+        });
+        heroesGroup.add(figure);
+        heroInstances.push(figure);
+      });
+      placeHeroesRandom();
+    }
+    buildHeroes();
+
+    // State and HUD
+    const hudState = {
+      dayMode: true,
+      heroesVisible: true,
+      autorotate: false
+    };
+    const stateEl = document.getElementById('state');
+
+    function setDayNight(day) {
+      hudState.dayMode = day;
+      if (day) {
+        scene.background.set(0x87ceeb);
+        scene.fog.color.set(0x87ceeb);
+        hemiLight.intensity = 0.6;
+        sunLight.intensity = 1.0;
+        ambient.intensity = 0.2;
+        renderer.toneMappingExposure = 1.0;
+      } else {
+        scene.background.set(0x0b1024);
+        scene.fog.color.set(0x0b1024);
+        hemiLight.intensity = 0.15;
+        sunLight.intensity = 0.25;
+        ambient.intensity = 0.06;
+        renderer.toneMappingExposure = 0.8;
+      }
+      updateHud();
+    }
+
+    function updateHud() {
+      stateEl.innerHTML =
+        'Day: ' + (hudState.dayMode ? 'On' : 'Off') + ' &nbsp;•&nbsp; ' +
+        'Heroes: ' + (hudState.heroesVisible ? 'Visible' : 'Hidden') + ' &nbsp;•&nbsp; ' +
+        'Autorotate: ' + (hudState.autorotate ? 'On' : 'Off');
+    }
+
+    setDayNight(true);
+    updateHud();
+
+    // Keyboard controls
+    window.addEventListener('keydown', (e) => {
+      const key = e.key.toLowerCase();
+      if (key === 'n') setDayNight(!hudState.dayMode);
+      if (key === 'h') { hudState.heroesVisible = !hudState.heroesVisible; heroesGroup.visible = hudState.heroesVisible; updateHud(); }
+      if (key === 'r') placeHeroesRandom();
+      if (key === 'c') { hudState.autorotate = !hudState.autorotate; controls.autoRotate = hudState.autorotate; updateHud(); }
+    });
+
+    // Animate
+    const clock = new THREE.Clock();
+    function animate() {
+      requestAnimationFrame(animate);
+      const t = clock.getElapsedTime();
+
+      controls.update();
+      renderer.render(scene, camera);
+    }
+    animate();
+
+    // Resize
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+  </script>
+</body>
+</html>
